@@ -19,7 +19,7 @@ export function mixingAvailability(signedUp: number, maxSpots: number) {
 
 // A published draw is "Partidos creados" until the event starts, "En juego" while it is
 // being played, and "Resultados pendientes" once its time is over but the event is still
-// open (some match has no confirmed result yet).
+// open (some match is still pending or disputed).
 export function drawAvailability(startTime: string, durationMinutes: number, now: number = Date.now()): string {
   if (isDrawCreated(startTime, now)) return 'Partidos creados'
   return isDrawFinished(startTime, durationMinutes, now) ? 'Resultados pendientes' : 'En juego'
@@ -30,7 +30,15 @@ export function isDrawCreated(startTime: string, now: number = Date.now()): bool
   return new Date(startTime).getTime() > now
 }
 
-/** True once the event's time is over (it stays in progress until every result is confirmed). */
+/**
+ * True when no match of a published draw can change any more: each one is confirmed, or expired without a result
+ * (closed for good by the cron). A pending or disputed match keeps the event open. No matches: not finished.
+ */
+export function areDrawResultsClosed(statuses: string[]): boolean {
+  return statuses.length > 0 && statuses.every(s => s === 'confirmed' || s === 'expired')
+}
+
+/** True once the event's time is over (it stays in progress until every result is closed). */
 export function isDrawFinished(startTime: string, durationMinutes: number, now: number = Date.now()): boolean {
   return new Date(startTime).getTime() + durationMinutes * 60_000 <= now
 }

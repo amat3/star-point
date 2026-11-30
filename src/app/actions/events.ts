@@ -5,7 +5,7 @@ import { getAdminClient } from '@/utils/supabase/admin'
 import { revalidatePath } from 'next/cache'
 import { MixingEvent } from '@/types/events'
 import { sendPushAfterResponse, getTestPushAudience } from '@/lib/push'
-import { MAX_RESERVES } from '@/lib/event-capacity'
+import { MAX_RESERVES, areDrawResultsClosed } from '@/lib/event-capacity'
 import { cleanIntroText } from '@/lib/event-title'
 import { noContactWith } from '@/lib/no-contact'
 import type { ExclusionRule } from '@/lib/mixing-algorithm'
@@ -13,12 +13,11 @@ import { MATCH_DURATION_MINUTES, MATCH_MAX_NEEDED, MATCH_NOTES_MAX, MATCH_TITLE,
 
 
 // Un evento in_progress deja de mostrarse en cuanto TODOS sus partidos están
-// confirmados — no hay ningún estado 'finished' en BD, se calcula al vuelo.
-export async function isEventFullyConfirmed(eventId: string): Promise<boolean> {
+// cerrados (confirmados o caducados sin resultado) — no hay ningún estado 'finished' en BD, se calcula al vuelo.
+export async function isEventFinished(eventId: string): Promise<boolean> {
   const supabase = await createClient()
   const { data: matches } = await supabase.from('matches').select('status').eq('event_id', eventId)
-  if (!matches || matches.length === 0) return false
-  return matches.every(m => m.status === 'confirmed')
+  return areDrawResultsClosed((matches ?? []).map(m => m.status as string))
 }
 
 // Supabase types an embedded to-one relation as an array; normalize to a single object.
@@ -159,11 +158,10 @@ export async function getOpenEvents(): Promise<MixingEvent[]> {
     } as MixingEvent
   }))
 
-  // Los eventos in_progress con todos sus partidos ya confirmados dejan de mostrarse
+  // Los eventos in_progress con todos sus partidos ya cerrados dejan de mostrarse
   const visibleEvents = await Promise.all(eventsWithInfo.map(async (event) => {
     if (event.status !== 'in_progress') return event
-    const fullyConfirmed = await isEventFullyConfirmed(event.id)
-    return fullyConfirmed ? null : event
+    return (await isEventFinished(event.id)) ? null : event
   }))
 
   return visibleEvents.filter((e): e is MixingEvent => e !== null && (e.kind !== 'match' || !isMatchExpired(e.start_time)))

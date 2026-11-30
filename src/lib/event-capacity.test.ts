@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { joinCopy } from './event-capacity'
+import { areDrawResultsClosed, joinCopy } from './event-capacity'
 
 const TOTAL = 12
 
@@ -50,5 +50,19 @@ describe('joinCopy: signed up', () => {
 
   it('the first reserve is place 1', () => {
     expect(joinCopy(TOTAL, TOTAL + 1, TOTAL).shield).toMatch(/puesto 1\)/)
+  })
+})
+
+describe('areDrawResultsClosed', () => {
+  it('closed when every match is confirmed or expired without a result', () => {
+    expect(areDrawResultsClosed(['confirmed', 'confirmed'])).toBe(true)
+    expect(areDrawResultsClosed(['confirmed', 'expired'])).toBe(true)
+    expect(areDrawResultsClosed(['expired'])).toBe(true)
+  })
+
+  it('a pending or disputed match keeps it open, and so does having no matches', () => {
+    expect(areDrawResultsClosed(['confirmed', 'pending'])).toBe(false)
+    expect(areDrawResultsClosed(['expired', 'disputed'])).toBe(false)
+    expect(areDrawResultsClosed([])).toBe(false)
   })
 })

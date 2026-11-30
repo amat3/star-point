@@ -3,7 +3,7 @@ import { notFound, redirect } from 'next/navigation'
 import { RealtimeRefresher } from '@/components/dashboard/RealtimeRefresher'
 import { NotificationListener } from '@/components/dashboard/NotificationListener'
 import { MixingEvent } from '@/types/events'
-import { isEventFullyConfirmed } from '@/app/actions/events'
+import { isEventFinished } from '@/app/actions/events'
 import Header from '@/components/molecules/Header'
 import TabBar from '@/components/molecules/TabBar'
 import EventOpenView from '@/components/organisms/EventOpenView'
@@ -40,9 +40,9 @@ export default async function EventPage(props: EventPageProps) {
     notFound()
   }
 
-  // Un evento in_progress con todos sus partidos ya confirmados ha terminado
+  // Un evento in_progress con todos sus partidos ya cerrados (confirmados o caducados) ha terminado
   // del todo — deja de ser accesible, igual que en el listado del dashboard.
-  if (event.status === 'in_progress' && await isEventFullyConfirmed(params.id)) {
+  if (event.status === 'in_progress' && await isEventFinished(params.id)) {
     redirect('/dashboard')
   }
 
