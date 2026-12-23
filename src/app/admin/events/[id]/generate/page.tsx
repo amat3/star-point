@@ -32,7 +32,7 @@ export default async function GeneratePage(props: GeneratePageProps) {
   // Once the draw is published there is nothing left to generate
   if (event.status !== 'open') redirect(`/events/${id}`)
 
-  const [{ participants, max_spots, rounds, exclusions }, rules] = await Promise.all([getEventMixingData(id), getDrawRules(id)])
+  const [{ participants, max_spots, rounds, exclusions, roundRules }, rules] = await Promise.all([getEventMixingData(id), getDrawRules(id)])
 
   const { data: courts } = event.club_id
     ? await supabase.from('courts').select('id, name').eq('club_id', event.club_id).order('position', { ascending: true })
@@ -60,6 +60,7 @@ export default async function GeneratePage(props: GeneratePageProps) {
           maxSpots={max_spots}
           rounds={rounds}
           exclusions={exclusions}
+          roundRules={roundRules}
           rules={rules}
           clubCourts={courts ?? []}
         />

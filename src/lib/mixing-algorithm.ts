@@ -36,6 +36,14 @@ export type GenderMode = 'open' | 'mixed' | 'separated'
 // a man in a mixed round, two women or two men in a separated round (see scheduleFixedPairs)
 export type FixedPair = [string, string]
 
+// A rule of ONE round of the event (generateEventRounds; round is 1-based): two players who must be partners in it,
+// or rivals (same court, opposite sides). Any other round is free for them.
+export interface RoundRule {
+  round: number
+  players: FixedPair
+  relation: 'partners' | 'rivals'
+}
+
 export interface MixingConfig {
   genderMode: GenderMode
   // Format of each round in generateEventRounds (index 0 = round 1); a round without an entry uses genderMode
@@ -46,6 +54,10 @@ export interface MixingConfig {
   womenCourtMen?: string[]
   // Pairs that must be partners in THIS round (generateMixingRound); generateEventRounds fills it from the schedule
   lockedPairs?: FixedPair[]
+  // Pairs that must be rivals in THIS round (generateMixingRound); generateEventRounds fills it from roundRules
+  lockedRivals?: FixedPair[]
+  // Rules of specific rounds of the event (generateEventRounds): partners in round N, rivals in round N
+  roundRules?: RoundRule[]
   // Igualar el nivel: equilibra las dos parejas de cada pista y el nivel medio
   // entre pistas. Pesa más que evitar coincidencias con el evento anterior,
   // pero nunca que repetir pareja o pista dentro del mismo evento.
@@ -77,8 +89,9 @@ export interface RoundProposal {
 // Jerarquía de la función de coste (de más a menos importante):
 //  00. SIN CONTACTO — dos jugadores con una exclusión no_contact nunca comparten pista, ni como pareja ni como
 //              rivales; pesa más que todo lo demás, también que las reglas del evento (100.000.000 por pista)
-//  0. REGLAS DEL EVENTO — las parejas fijas de la ronda, juntas y de pareja; en la pista de chicas de
-//              una ronda separada, solo los chicos permitidos (10.000.000 por regla rota)
+//  0. REGLAS DEL EVENTO — las parejas fijas de la ronda, juntas y de pareja; los rivales fijados de la ronda,
+//              en la misma pista y en lados opuestos; en la pista de chicas de una ronda separada, solo los chicos
+//              permitidos (10.000.000 por regla rota)
 //  1. DURO   — exclusiones y pareja repetida en este evento (1.000.000 por violación inevitable)
 //  1b. FORMATO — en una ronda mixta o separada, una pista de 2 chicas y 2 chicos juega con parejas
 //              mixtas (300.000 si no se puede). Cuántas chicas hay en cada pista no es un coste: lo fija
@@ -166,15 +179,25 @@ function respectsLocks([pairA, pairB]: Pairing, locked: FixedPair[]): boolean {
   return locked.every(([a, b]) => !partnerOf.has(a) || !partnerOf.has(b) || partnerOf.get(a) === b)
 }
 
+/** Every pair of rivals of the round with both players in this group plays on opposite sides. */
+function respectsRivals([pairA, pairB]: Pairing, rivals: FixedPair[]): boolean {
+  const partnerOf = new Map<string, string>()
+  for (const [x, y] of [pairA, pairB]) {
+    partnerOf.set(x.id, y.id)
+    partnerOf.set(y.id, x.id)
+  }
+  return rivals.every(([a, b]) => !partnerOf.has(a) || !partnerOf.has(b) || partnerOf.get(a) !== b)
+}
+
 /**
- * Event rules a group breaks: a fixed pair of the round split between this court and another (half here, half
- * on the other court, so a split pair adds up to one), and men outside womenCourtMen on the court that a
+ * Event rules a group breaks: a fixed pair (or a pair of rivals) of the round split between this court and another
+ * (half here, half on the other court, so a split pair adds up to one), and men outside womenCourtMen on the court that a
  * separated round shares between women and men.
  */
 function ruleViolations(group: MixingParticipant[], config: MixingConfig): number {
   let violations = 0
   const here = new Set(group.map(p => p.id))
-  for (const [a, b] of config.lockedPairs ?? []) {
+  for (const [a, b] of [...(config.lockedPairs ?? []), ...(config.lockedRivals ?? [])]) {
     if (here.has(a) !== here.has(b)) violations += 0.5
   }
   const allowed = config.womenCourtMen ?? []
@@ -311,12 +334,16 @@ function viablePairings(group: MixingParticipant[], exclusions: ExclusionRule[],
   }
 }
 
-/** The ways to pair the group that keep this round's fixed pairs together (all three when none is here). */
+/**
+ * The ways to pair the group that keep this round's fixed pairs together and its rivals on opposite sides (all
+ * three when none is here).
+ */
 function lockedPairings(group: MixingParticipant[], config: MixingConfig): Pairing[] {
   const all = pairingsOf(group)
   const locked = config.lockedPairs ?? []
-  if (locked.length === 0) return all
-  const kept = all.filter(p => respectsLocks(p, locked))
+  const rivals = config.lockedRivals ?? []
+  if (locked.length === 0 && rivals.length === 0) return all
+  const kept = all.filter(p => respectsLocks(p, locked) && respectsRivals(p, rivals))
   return kept.length > 0 ? kept : all
 }
 
@@ -608,7 +635,8 @@ function resolveCourtRoles(
   const warningMsgs: string[] = []
   const here = new Set(group.map(p => p.id))
   if ((config.lockedPairs ?? []).some(([a, b]) => here.has(a) !== here.has(b))) warningMsgs.push('Una pareja fija ha quedado separada')
-  if (ruleViolations(group, { ...config, lockedPairs: [] }) > 0) warningMsgs.push('Juega en la pista de chicas un chico que no está en la lista')
+  if ((config.lockedRivals ?? []).some(([a, b]) => here.has(a) !== here.has(b))) warningMsgs.push('Dos jugadores que debían ser rivales han quedado en pistas distintas')
+  if (ruleViolations(group, { ...config, lockedPairs: [], lockedRivals: [] }) > 0) warningMsgs.push('Juega en la pista de chicas un chico que no está en la lista')
   if (exclusionForced) warningMsgs.push('No fue posible respetar todas las exclusiones en esta pista')
   if (partnerRepeatForced) warningMsgs.push('No fue posible evitar que estos jugadores repitan como PAREJA — no había ninguna alternativa disponible')
   if (mixedPairsForced) warningMsgs.push('No fue posible formar parejas mixtas en esta pista')
@@ -820,17 +848,27 @@ export function generateEventRounds(
     : modes.map(() => [])
   if (!schedule) throw new Error('Las parejas fijas no encajan en las rondas elegidas')
 
+  // Rules of one round: only those of rounds that exist and of players who are in this draw
+  const here = new Set(working.map(p => p.id))
+  const roundRules = (config.roundRules ?? []).filter(r =>
+    r.round >= 1 && r.round <= roundsCount && here.has(r.players[0]) && here.has(r.players[1])
+  )
+
   const rounds: RoundProposal[] = []
   for (let i = 0; i < roundsCount; i++) {
-    const lockedPairs = schedule[i]
+    const scheduled = schedule[i]
+    const ofRound = (relation: RoundRule['relation']) =>
+      roundRules.filter(r => r.round === i + 1 && r.relation === relation).map(r => r.players)
+    const lockedPairs = [...scheduled, ...ofRound('partners')]
     // A fixed pair plays together in its own round only: in any other they cannot be partners
     const reserved: ExclusionRule[] = fixedPairs
-      .filter(pair => !lockedPairs.includes(pair))
+      .filter(pair => !scheduled.includes(pair))
       .map(([playerA, playerB]) => ({ playerA, playerB, type: 'no_partner' }))
     const round = generateMixingRound(working, {
       ...config,
       genderMode: modes[i],
       lockedPairs,
+      lockedRivals: ofRound('rivals'),
       exclusions: [...(config.exclusions ?? []), ...reserved],
     })
     rounds.push(round)
@@ -912,4 +950,25 @@ export function brokenRules(
     })
   }
   return broken
+}
+
+/**
+ * The round rules a draw does not keep (empty when it keeps them all), checked on the result itself: a pair that
+ * must be partners and is not, or rivals that are not on opposite sides of the same court. A rule about a player
+ * who does not play in that round does not apply, as in generateEventRounds.
+ */
+export function brokenRoundRules(rounds: RoundProposal[], roundRules: RoundRule[]): RoundRule[] {
+  return roundRules.filter(rule => {
+    const round = rounds[rule.round - 1]
+    if (!round) return false
+    const [a, b] = rule.players
+    const played = (id: string) => round.matches.some(m => [m.player1, m.player2, m.player3, m.player4].some(p => p.id === id))
+    if (!played(a) || !played(b)) return false
+    const match = round.matches.find(m => [m.pairA, m.pairB].some(pair => pair.some(p => p.id === a)))!
+    const side = (id: string) => (match.pairA.some(p => p.id === id) ? 'A' : match.pairB.some(p => p.id === id) ? 'B' : null)
+    const sideA = side(a)
+    const sideB = side(b)
+    if (sideB === null) return true
+    return rule.relation === 'partners' ? sideA !== sideB : sideA === sideB
+  })
 }

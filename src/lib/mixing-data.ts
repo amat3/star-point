@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { MixingParticipant, ExclusionRule } from '@/lib/mixing-algorithm'
+import type { MixingParticipant, ExclusionRule, RoundRule } from '@/lib/mixing-algorithm'
 
 // Ventana de historial: cuántos eventos recientes (incluyendo el actual,
 // si ya tiene rondas guardadas) se usan para calcular el historial de
@@ -11,6 +11,8 @@ export interface MixingData {
   max_spots: number
   rounds: number
   exclusions: ExclusionRule[]
+  // Rules of specific rounds of this event (partners / rivals in round N); empty when it has none
+  roundRules: RoundRule[]
 }
 
 /**
@@ -153,10 +155,23 @@ export async function loadMixingData(supabase: SupabaseClient, eventId: string):
     type: row.type,
   }))
 
+  // Before the table exists (migration not applied yet) this query fails and the event has no round rules either
+  const { data: roundRulesData } = await supabase
+    .from('event_round_rules')
+    .select('round, relation, player_a, player_b')
+    .eq('event_id', eventId)
+
+  const roundRules: RoundRule[] = (roundRulesData ?? []).map((row: { round: number; relation: 'partners' | 'rivals'; player_a: string; player_b: string }) => ({
+    round: row.round,
+    relation: row.relation,
+    players: [row.player_a, row.player_b],
+  }))
+
   return {
       participants: mappedParticipants as MixingParticipant[],
       max_spots: maxSpots,
       rounds: eventData.rounds || 1,
       exclusions,
+      roundRules,
   }
 }

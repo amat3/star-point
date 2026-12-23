@@ -74,6 +74,20 @@ describe('pickBestDraw', () => {
     expect(pickBestDraw(() => attempts[i++], attempts.length).reMeetings).toBe(0)
   })
 
+  it('prefers a draw that keeps the event rules, even with warnings and more repeated meetings', () => {
+    const kept = draw(3, 'aviso')
+    const attempts = [draw(1), kept, draw(1)]
+    let i = 0
+    const best = pickBestDraw(() => attempts[i++], attempts.length, rounds => rounds === kept)
+    expect(best.rounds).toBe(kept)
+  })
+
+  it('does not stop at a perfect draw that breaks the rules', () => {
+    let calls = 0
+    pickBestDraw(() => { calls++; return draw(1) }, DRAW_ATTEMPTS, () => false)
+    expect(calls).toBe(DRAW_ATTEMPTS)
+  })
+
   it('stops as soon as it finds a perfect draw', () => {
     let calls = 0
     pickBestDraw(() => { calls++; return draw(1) }, DRAW_ATTEMPTS)

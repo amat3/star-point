@@ -11,6 +11,8 @@ import {
   scheduleFixedPairs,
   brokenRules,
   brokenNoContact,
+  brokenRoundRules,
+  RoundRule,
   FixedPair,
   GenderMode,
 } from './mixing-algorithm'
@@ -553,5 +555,57 @@ describe('brokenRules', () => {
     const broken = brokenRules([round], modes, [['w0', 'm0']], [nobody])
     expect(broken).toContainEqual({ kind: 'pair', players: ['w0', 'm0'] })
     expect(broken).toContainEqual({ kind: 'women_court', players: [man.id], round: 1 })
+  })
+})
+
+describe('reglas por ronda', () => {
+  const rules: RoundRule[] = [
+    { round: 1, players: ['p0', 'p1'], relation: 'partners' },
+    { round: 2, players: ['p0', 'p1'], relation: 'rivals' },
+  ]
+
+  it('rivales en una ronda: misma pista y lados opuestos', () => {
+    for (let run = 0; run < 20; run++) {
+      const result = generateMixingRound(makeParticipants(12), { ...baseConfig, lockedRivals: [['p0', 'p1']] })
+      const m = findMatch(result.matches, 'p0')!
+      expect(areRivals(m, 'p0', 'p1')).toBe(true)
+      expect(m.warning).toBeUndefined()
+    }
+  })
+
+  it('pareja en la ronda 1 y rivales en la 2, junto a una exclusión sin contacto', () => {
+    const exclusions: ExclusionRule[] = [{ playerA: 'p0', playerB: 'p2', type: 'no_contact' }]
+    for (let run = 0; run < 15; run++) {
+      const rounds = generateEventRounds(makeParticipants(16), { ...baseConfig, exclusions, roundRules: rules }, 3)
+      expect(brokenRoundRules(rounds, rules)).toEqual([])
+      expect(brokenNoContact(rounds, exclusions)).toEqual([])
+      // p0 and p1 share a court twice, which forces one more repeat in round 2 (a court takes one player of each
+      // court of round 1 at most): 2 is the minimum, and the search reaches it
+      expect(summarizeRounds(rounds).reMeetings).toBeLessThanOrEqual(3)
+      expect(arePartners(findMatch(rounds[0].matches, 'p0')!, 'p0', 'p1')).toBe(true)
+      expect(areRivals(findMatch(rounds[1].matches, 'p0')!, 'p0', 'p1')).toBe(true)
+    }
+  })
+
+  it('una regla de un jugador que no está en el sorteo, o de una ronda que no existe, no estorba', () => {
+    const extra: RoundRule[] = [
+      { round: 1, players: ['p0', 'ausente'], relation: 'partners' },
+      { round: 9, players: ['p0', 'p1'], relation: 'rivals' },
+    ]
+    const rounds = generateEventRounds(makeParticipants(8), { ...baseConfig, roundRules: extra }, 2)
+    const warnings = rounds.flatMap(r => r.matches.map(m => m.warning ?? '')).join(' ')
+    expect(warnings).not.toMatch(/separada|rivales/)
+    expect(brokenRoundRules(rounds, extra)).toEqual([])
+  })
+
+  it('brokenRoundRules señala la regla que el sorteo no cumple', () => {
+    const rounds = [generateMixingRound(makeParticipants(4), baseConfig)]
+    const m = rounds[0].matches[0]
+    const [a, b] = m.pairA.map(p => p.id) as [string, string]
+    const [c] = m.pairB.map(p => p.id)
+    expect(brokenRoundRules(rounds, [{ round: 1, players: [a, b], relation: 'partners' }])).toEqual([])
+    expect(brokenRoundRules(rounds, [{ round: 1, players: [a, b], relation: 'rivals' }])).toHaveLength(1)
+    expect(brokenRoundRules(rounds, [{ round: 1, players: [a, c], relation: 'rivals' }])).toEqual([])
+    expect(brokenRoundRules(rounds, [{ round: 1, players: [a, c], relation: 'partners' }])).toHaveLength(1)
   })
 })

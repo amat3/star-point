@@ -19,6 +19,7 @@ import { ruleProblems, rulesToConfig, type DrawRule } from '@/lib/draw-rules'
 import {
   DEFAULT_MIXING_CONFIG,
   brokenRules,
+  brokenRoundRules,
   generateEventRounds,
   summarizeRounds,
   type ExclusionRule,
@@ -26,6 +27,7 @@ import {
   type MatchProposal,
   type MixingParticipant,
   type RoundProposal,
+  type RoundRule,
 } from '@/lib/mixing-algorithm'
 import { toCourtPlayer } from '@/lib/event-draw'
 import { missingLabel } from '@/lib/match-events'
@@ -65,13 +67,15 @@ interface EventGeneratorProps {
   maxSpots: number
   rounds: number
   exclusions: ExclusionRule[]
+  // Partners / rivals in a given round (table event_round_rules); the automatic draw follows them too
+  roundRules: RoundRule[]
   // Rules of this event's draw (fixed pairs, men who may complete the women's court), as saved
   rules: DrawRule[]
   // Courts of the event's club, in display order; empty when the event has no club
   clubCourts: { id: string; name: string }[]
 }
 
-function EventGenerator({ eventId, participants, maxSpots, rounds, exclusions, rules: savedRules, clubCourts }: EventGeneratorProps) {
+function EventGenerator({ eventId, participants, maxSpots, rounds, exclusions, roundRules, rules: savedRules, clubCourts }: EventGeneratorProps) {
   const router = useRouter()
   const [isSaving, startTransition] = useTransition()
 
@@ -110,6 +114,10 @@ function EventGenerator({ eventId, participants, maxSpots, rounds, exclusions, r
     return brokenRules(proposals, roundModes, fixedPairs, womenCourtMen)
   }, [proposals, roundModes, rules])
 
+  const brokenRound = useMemo(() => brokenRoundRules(proposals, roundRules), [proposals, roundRules])
+  const roundRuleLabel = (rule: RoundRule) =>
+    `${rule.players.map(nameOf).join(rule.relation === 'partners' ? ' + ' : ' contra ')} · ${rule.relation === 'partners' ? 'pareja' : 'rivales'} en la ronda ${rule.round}`
+
   const toggleCourt = (id: string) =>
     setSelected(prev => (prev.includes(id) ? prev.filter(c => c !== id) : [...prev, id]))
 
@@ -136,7 +144,7 @@ function EventGenerator({ eventId, participants, maxSpots, rounds, exclusions, r
         const working: MixingParticipant[] = JSON.parse(JSON.stringify(participants))
         const result = generateEventRounds(
           working,
-          { ...DEFAULT_MIXING_CONFIG, exclusions, roundGenderModes: roundModes, ...rulesToConfig(rules) },
+          { ...DEFAULT_MIXING_CONFIG, exclusions, roundRules, roundGenderModes: roundModes, ...rulesToConfig(rules) },
           rounds
         )
         setProposals(result)
@@ -186,6 +194,15 @@ function EventGenerator({ eventId, participants, maxSpots, rounds, exclusions, r
           Para las rondas mixtas o separadas y las reglas del sorteo falta el género de {withoutGender.map(p => p.full_name).join(', ')}. A los
           invitados se lo pones tocando su nombre en <Link href={`/events/${eventId}`}>el evento</Link>; los jugadores lo
           eligen en su perfil.
+        </Notice>
+      )}
+
+      {roundRules.length > 0 && (
+        <Notice as="div">
+          Este evento tiene reglas por ronda, que el sorteo respeta:
+          <ul>
+            {roundRules.map(rule => <li key={`${rule.round}-${rule.relation}-${rule.players.join('-')}`}>{roundRuleLabel(rule)}</li>)}
+          </ul>
         </Notice>
       )}
 
@@ -281,6 +298,15 @@ function EventGenerator({ eventId, participants, maxSpots, rounds, exclusions, r
                       : `${nameOf(rule.players[0])} está en la pista de chicas de la ronda ${rule.round} sin estar en la lista.`}
                   </li>
                 ))}
+              </ul>
+            </Notice>
+          )}
+
+          {brokenRound.length > 0 && (
+            <Notice as="div">
+              Este sorteo no cumple las reglas por ronda; vuelve a generar:
+              <ul>
+                {brokenRound.map(rule => <li key={`${rule.round}-${rule.relation}-${rule.players.join('-')}`}>{roundRuleLabel(rule)}</li>)}
               </ul>
             </Notice>
           )}

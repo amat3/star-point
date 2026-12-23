@@ -1,11 +1,13 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   brokenNoContact,
+  brokenRoundRules,
   DEFAULT_MIXING_CONFIG,
   generateEventRounds,
   summarizeRounds,
   type ExclusionRule,
   type MixingParticipant,
+  type RoundRule,
   type RoundProposal,
 } from '@/lib/mixing-algorithm'
 import { loadMixingData } from '@/lib/mixing-data'
@@ -38,20 +40,27 @@ export interface DrawQuality {
 }
 
 /**
- * The algorithm is random, so a few draws are tried and the best one is kept: fewest courts with a
- * warning first, then fewest repeated meetings inside the event.
+ * The algorithm is random, so a few draws are tried and the best one is kept: one that keeps the event's rules
+ * first, then fewest courts with a warning, then fewest repeated meetings inside the event.
  */
-export function pickBestDraw(generate: () => RoundProposal[], attempts = DRAW_ATTEMPTS): DrawQuality {
-  let best: DrawQuality | null = null
+export function pickBestDraw(
+  generate: () => RoundProposal[],
+  attempts = DRAW_ATTEMPTS,
+  // A draw that is not acceptable (breaks an event rule) only wins when none of the attempts is
+  acceptable: (rounds: RoundProposal[]) => boolean = () => true
+): DrawQuality {
+  let best: (DrawQuality & { ok: boolean }) | null = null
   for (let i = 0; i < attempts; i++) {
     const rounds = generate()
     const { reMeetings, warnings } = summarizeRounds(rounds)
-    if (!best || warnings < best.warnings || (warnings === best.warnings && reMeetings < best.reMeetings)) {
-      best = { rounds, reMeetings, warnings }
-    }
-    if (best.warnings === 0 && best.reMeetings === 0) break
+    const ok = acceptable(rounds)
+    const better = !best || (ok && !best.ok) || (ok === best.ok &&
+      (warnings < best.warnings || (warnings === best.warnings && reMeetings < best.reMeetings)))
+    if (better) best = { rounds, reMeetings, warnings, ok }
+    if (best!.ok && best!.warnings === 0 && best!.reMeetings === 0) break
   }
-  return best as DrawQuality
+  const { rounds, reMeetings, warnings } = best as DrawQuality
+  return { rounds, reMeetings, warnings }
 }
 
 export interface DueEvent {
@@ -121,18 +130,26 @@ export async function runAutoDraw(admin: SupabaseClient, event: DueEvent, now: n
 
   let draw: DrawQuality
   let exclusions: ExclusionRule[]
+  let roundRules: RoundRule[]
   try {
     const data = await loadMixingData(admin, event.id)
     exclusions = data.exclusions
+    roundRules = data.roundRules
     draw = pickBestDraw(() =>
       generateEventRounds(
         structuredClone(data.participants) as MixingParticipant[],
-        { ...DEFAULT_MIXING_CONFIG, exclusions },
+        { ...DEFAULT_MIXING_CONFIG, exclusions, roundRules },
         data.rounds
-      )
+      ),
+      DRAW_ATTEMPTS,
+      rounds => brokenRoundRules(rounds, roundRules).length === 0
     )
   } catch (error) {
     return skip('generation_failed', `No se ha podido generar el sorteo de "${event.title}": ${error instanceof Error ? error.message : String(error)}.`)
+  }
+  // Nor with a round rule broken (partners / rivals in a round): the admins make it by hand
+  if (brokenRoundRules(draw.rounds, roundRules).length > 0) {
+    return skip('round_rules_broken', `El sorteo de "${event.title}" no cumple las reglas por ronda del evento: hazlo a mano.`)
   }
   // Never published with two "sin contacto" players on one court (only possible when there is no way to keep them apart)
   if (brokenNoContact(draw.rounds, exclusions).length > 0) {
